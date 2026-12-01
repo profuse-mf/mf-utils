@@ -365,3 +365,13 @@ FASTSALARY_STATUS_API_URL = _env("FASTSALARY_STATUS_API_URL") or (
 )
 # Override if mf_lenders.id differs; otherwise script resolves by lender_name.
 FASTSALARY_LENDER_ID = _env("FASTSALARY_LENDER_ID",30)
+
+#Fastrupees lead status api details
+FAST_RUPEES_BASE_URL = _env("FAST_RUPEES_BASE_URL") or "https://apilm.fastrupees.com/api/v1/marketplace/profuse"
+FAST_RUPEES_STATUS_PATH = _env("FAST_RUPEES_STATUS_PATH", "/status")
+FAST_RUPEES_API_CREDENTIAL = _env("FAST_RUPEES_API_CREDENTIAL","cGtfMjYwQkQxOEVBNTA4MzcxRDVBM0E4M0U1RTU0M0I2Njg6c2tfMzg5NTA3YjdiNTNkMjBmNzRjYTQzM2U0MjA3YmI1NjdlZWQ5YTBkMmRmZmJjNjgyNDRiMjRiOTk4ZTBhYzNiNA==")
+FAST_RUPEES_STATUS_API_URL = _env("FAST_RUPEES_STATUS_API_URL") or (
+    f"{FAST_RUPEES_BASE_URL}{FAST_RUPEES_STATUS_PATH}"
+)
+# Override if mf_lenders.id differs; otherwise script resolves by lender_name.
+FAST_RUPEES_LENDER_ID = _env("FAST_RUPEES_LENDER_ID",20)

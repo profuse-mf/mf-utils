@@ -5,7 +5,7 @@ Flow:
      where remarketing = 1.
   2. Find mf_disbursals rows matching those lender_id + d_status, whose
      application_master.created is within the last N days (default 15).
-  3. Load user from mf_users; send WA template 1159104473247066:
+  3. Load user from mf_users; send WA template 1674341977480532:
        placeholders = [name, application_id, amt, lender_name, status]
        amt = 65%–100% of application_master.loan_amount, rounded to nearest 1000
        button.url = SSO from lender_api_logs for that app+lender
@@ -38,7 +38,7 @@ MYSQL_CONFIG = db_config()
 
 WA_API_URL = CONFIG_WA_API_URL or "https://utilsapi.smsmsg.in/waba/sendmessage"
 WA_API_KEY = CONFIG_WA_API_KEY or "e6eb44d10c5bea3233cf88e6dfa2b234"
-WA_TEMPLATE_ID = "1159104473247066"
+WA_TEMPLATE_ID = "1674341977480532"
 SEND_MESSAGES = True
 CAMPAIGN_CHANNEL = "WA"
 CAMPAIGN_NAME = "Status Remarketing"

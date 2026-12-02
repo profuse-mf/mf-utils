@@ -51,10 +51,10 @@ WA_OFFER_URL = (
 
 WA_API_URL = CONFIG_WA_API_URL or "https://utilsapi.smsmsg.in/waba/sendmessage"
 WA_API_KEY = CONFIG_WA_API_KEY or "e6eb44d10c5bea3233cf88e6dfa2b234"
-# Partial-application update template 1138503858671462:
+# Partial-application update template 1156635070599402:
 #   Dear {{name}} … Reference Amount: {{amt}}
 #   placeholders = [name, amt], button → WA_OFFER_URL
-WA_TEMPLATE_ID = "1138503858671462"
+WA_TEMPLATE_ID = "1156635070599402"
 WA_REFERENCE_AMOUNTS = (
     25000,
     28000,

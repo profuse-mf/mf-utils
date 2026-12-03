@@ -114,8 +114,8 @@ def fetch_leads(include_all=False):
         
 def fetch_kreditbuddha_status(phone, pan):
     payload = {
-        "pan": pan,
-        "phone": phone
+        "pancard": pan,
+        "mobile": phone
     }
     body = json.dumps(payload).encode("utf-8")
     headers = {
@@ -127,7 +127,7 @@ def fetch_kreditbuddha_status(phone, pan):
 
     print("  Request:")
     print("    POST", KREDITBUDDHA_STATUS_API_URL)
-    print(f"    body: {json.dumps({**payload, 'pan': pan[:5] + '****' + pan[-1:]})}")
+    print(f"    body: {json.dumps({**payload, 'pancard': pan[:5] + '****' + pan[-1:]})}")
     print("    X-Api-Key: ***")
 
     request = urllib.request.Request(

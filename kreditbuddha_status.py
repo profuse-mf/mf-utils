@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import defaultdict
+from datetime import datetime, timezone
 
 import pymysql
 
@@ -89,6 +90,18 @@ def normalize_pan(pan):
     if not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", text):
         return None
     return text
+
+def normalize_disburse_datetime(value):
+    text = normalize_value(value)
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
 
 def fetch_leads(include_all=False):
     date_filter = (
@@ -187,7 +200,7 @@ def map_disburse_fields(item):
         or item.get("loan_amount")
         or item.get("approved_amount")
     )
-    disburse_datetime = normalize_value(
+    disburse_datetime = normalize_disburse_datetime(
         item.get("leadCreationDate")
         or item.get("disbursement_date")
         or item.get("disbursed_date")

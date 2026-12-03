@@ -1,9 +1,8 @@
 """Sync Kreditbuddha  lead status into lead_master (+ mf_disbursals / status logs)
  POST {KREDITBUDDHA_BASE_URL}/leads/get-lead-status
   Headers: Content-Type: application/json,api-key,username
-  Body: { phone, pan }
-  
-Looks up Kreditbuddha leads (lender_id=32 via mf_users.mobile + pan.
+  Body: { pancard,mobile} 
+Looks up Kreditbuddha leads (lender_id=32 via mf_users.mobile + pancard
 Maps data.status->disbursed_status
 """
 from __future__ import annotations
@@ -179,12 +178,21 @@ def extract_status_payload(response_body):
 
 def map_disburse_fields(item):
     disburse_status = normalize_value(item.get("status"))
+    disburse_amount = normalize_value(
+        item.get("disbursement_amount")
+        or item.get("disburse_amount")
+        or item.get("disbursed_amount")
+        or item.get("disbursal_amount")
+        or item.get("loan_disbursement_amount")
+        or item.get("loan_amount")
+        or item.get("approved_amount")
+    )
     disburse_datetime = normalize_value(
         item.get("leadCreationDate")
         or item.get("disbursement_date")
         or item.get("disbursed_date")
     )
-    return disburse_status, disburse_datetime
+    return disburse_status, disburse_amount, disburse_datetime
 
 def persist_poll(
     lead_id,

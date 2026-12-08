@@ -9,12 +9,19 @@ Usage:
   python3 partial_user_retargeting.py --channel whatsapp
   python3 partial_user_retargeting.py --channel email --dry-run
   python3 partial_user_retargeting.py --show-template
+
+WhatsApp failover:
+  Set WA_FAILOVER_API_URL,
+  WA_FAILOVER_API_KEY, and
+  PARTIAL_USER_WA_FAILOVER_TEMPLATE_ID in .env (or the legacy
+  WA_FAILOVER_* names). After 50 matching failures, messages switch to it.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
 import sys
@@ -22,7 +29,6 @@ from collections import Counter
 from datetime import date, timedelta
 
 import pymysql
-import requests
 
 from config import (
     PEPIPOST_API_KEY,
@@ -33,6 +39,13 @@ from config import (
     db_config,
 )
 from mf_user_crypto import sql_aes_decrypt
+from wa_failover import (
+    WA_FAILOVER_THRESHOLD,
+    WhatsAppAPIError,
+    WhatsAppFailoverConfigurationError,
+    ensure_wa_failover_state,
+    send_whatsapp_with_failover,
+)
 
 MYSQL_CONFIG = db_config()
 
@@ -55,6 +68,20 @@ WA_API_KEY = CONFIG_WA_API_KEY or "e6eb44d10c5bea3233cf88e6dfa2b234"
 #   Dear {{name}} … Reference Amount: {{amt}}
 #   placeholders = [name, amt], button → WA_OFFER_URL
 WA_TEMPLATE_ID = "1156635070599402"
+WA_FAILOVER_STATE_KEY = "partial_user_retargeting"
+WA_PRIMARY_ACCOUNT = {
+    "api_url": WA_API_URL,
+    "api_key": WA_API_KEY,
+    "template_id": WA_TEMPLATE_ID,
+}
+WA_FAILOVER_ACCOUNT = {
+    "api_url": os.getenv("WA_FAILOVER_API_URL")
+    or os.getenv("WA_FAILOVER_API_URL"),
+    "api_key": os.getenv("WA_FAILOVER_API_KEY")
+    or os.getenv("WA_FAILOVER_API_KEY"),
+    "template_id": os.getenv("PARTIAL_USER_WA_FAILOVER_TEMPLATE_ID")
+    or os.getenv("PARTIAL_USER_WA_FAILOVER_TEMPLATE_ID"),
+}
 WA_REFERENCE_AMOUNTS = (
     25000,
     28000,
@@ -386,11 +413,8 @@ def send_email_via_pepipost(to_email, subject, html_body):
     return mail_send_controller.create_generatethemailsendrequest(body)
 
 
-def send_whatsapp(job):
-    if not WA_API_URL or not WA_API_KEY:
-        raise RuntimeError("WA_API_URL / WA_API_KEY not configured")
+def send_whatsapp(job, mysql_conn):
     payload = {
-        "template": WA_TEMPLATE_ID,
         "phone": job["phone"],
         "is_short_url": "0",
         "message": {
@@ -401,22 +425,13 @@ def send_whatsapp(job):
             "button": {"url": job["offer_url"]},
         },
     }
-    headers = {
-        "api_key": WA_API_KEY,
-        "Content-Type": "application/json",
-    }
-    response = requests.post(
-        WA_API_URL, json=payload, headers=headers, timeout=30
+    return send_whatsapp_with_failover(
+        mysql_conn,
+        WA_FAILOVER_STATE_KEY,
+        payload,
+        WA_PRIMARY_ACCOUNT,
+        WA_FAILOVER_ACCOUNT,
     )
-    try:
-        body = response.json() if response.text else {}
-    except json.JSONDecodeError:
-        body = {}
-    if response.status_code != 200:
-        raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
-    if body and body.get("status") not in (True, "true", "success"):
-        raise RuntimeError(f"WA API rejected message: {response.text}")
-    return body if body else {"http_status": response.status_code}
 
 
 def format_pepipost_response(result):
@@ -598,9 +613,14 @@ def process_partial_user_retargeting(argv=None):
                     )
             return []
 
+        if channel == "whatsapp":
+            ensure_wa_failover_state(mysql_conn, WA_FAILOVER_STATE_KEY)
+
         sent_jobs = []
+        wa_templates_used = []
         failed = 0
         for job in jobs:
+            wa_account = None
             try:
                 if channel == "email":
                     print(
@@ -616,13 +636,52 @@ def process_partial_user_retargeting(argv=None):
                         f"Sending WA to {job['phone']} "
                         f"(user_id={job['user_id']})..."
                     )
-                    result = send_whatsapp(job)
+                    result, wa_account = send_whatsapp(job, mysql_conn)
                     print(f"  Sent: {result}")
+                    if wa_account["template_id"] not in wa_templates_used:
+                        wa_templates_used.append(wa_account["template_id"])
                 sent_jobs.append(job)
+            except WhatsAppFailoverConfigurationError:
+                raise
             except Exception as exc:
                 failed += 1
                 print(f"  Failed: {exc}", file=sys.stderr)
+                if (
+                    channel == "whatsapp"
+                    and isinstance(exc, WhatsAppAPIError)
+                    and exc.failover_state
+                ):
+                    state = exc.failover_state
+                    print(
+                        "  Matching WhatsApp error "
+                        f"(HTTP 422, code 1353): "
+                        f"{state['failure_count']}/{WA_FAILOVER_THRESHOLD}"
+                    )
+                    if state["failover_active"]:
+                        print(
+                            "  WhatsApp failover threshold reached; "
+                            "the backup account will be used for subsequent sends."
+                        )
+                        if not all(
+                            (
+                                WA_FAILOVER_ACCOUNT["api_url"],
+                                WA_FAILOVER_ACCOUNT["api_key"],
+                                WA_FAILOVER_ACCOUNT["template_id"],
+                            )
+                        ):
+                            print(
+                                "  Configure "
+                                "WA_FAILOVER_API_URL, "
+                                "WA_FAILOVER_API_KEY, "
+                                "and "
+                                "PARTIAL_USER_WA_FAILOVER_TEMPLATE_ID "
+                                "before the next run.",
+                                file=sys.stderr,
+                            )
+                            break
 
+        if channel == "whatsapp" and wa_templates_used:
+            template_label = " -> ".join(wa_templates_used)
         stats = build_date_stats(sent_jobs)
         campaign_id = insert_campaign_record(
             mysql_conn,

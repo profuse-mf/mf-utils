@@ -13,7 +13,7 @@ For each such user:
   3. Need at least 2 eligible lenders — otherwise skip the user.
   4. Send WA template with placeholders [name, lender1, lender2].
 
-WA template 2205456220326606 :
+WA template 1487148773567564 :
   placeholders = [Name, LenderName1, LenderName2]
   button.url = fixed Trackier campaign with source=WA_60_days
 
@@ -47,7 +47,7 @@ MYSQL_CONFIG = db_config()
 
 WA_API_URL = "https://utilsapi.smsmsg.in/waba/sendmessage"
 WA_API_KEY = "e6eb44d10c5bea3233cf88e6dfa2b234"
-WA_TEMPLATE_ID = "2205456220326606"
+WA_TEMPLATE_ID = "1487148773567564"
 WA_FAILOVER_STATE_KEY = "inactive_60_days_wa"
 WA_PRIMARY_ACCOUNT = {
     "api_url": WA_API_URL,

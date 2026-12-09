@@ -16,27 +16,52 @@ For each such user:
 WA template 2205456220326606 :
   placeholders = [Name, LenderName1, LenderName2]
   button.url = fixed Trackier campaign with source=WA_60_days
+
+WhatsApp failover activates after 50 matching HTTP 422 / code 1353 errors.
+Configure INACTIVE_60_DAYS_WA_FAILOVER_TEMPLATE_ID and
+INACTIVE_60_DAYS_WA_FAILOVER_API_KEY (or WA_FAILOVER_API_KEY).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections import defaultdict
 
 import pymysql
-import requests
 
 from config import db_config
 from mf_user_crypto import sql_aes_decrypt
+from wa_failover import (
+    WA_FAILOVER_THRESHOLD,
+    WhatsAppAPIError,
+    WhatsAppFailoverConfigurationError,
+    ensure_wa_failover_state,
+    send_whatsapp_with_failover,
+)
 
 MYSQL_CONFIG = db_config()
 
 WA_API_URL = "https://utilsapi.smsmsg.in/waba/sendmessage"
 WA_API_KEY = "e6eb44d10c5bea3233cf88e6dfa2b234"
 WA_TEMPLATE_ID = "2205456220326606"
+WA_FAILOVER_STATE_KEY = "inactive_60_days_wa"
+WA_PRIMARY_ACCOUNT = {
+    "api_url": WA_API_URL,
+    "api_key": WA_API_KEY,
+    "template_id": WA_TEMPLATE_ID,
+}
+WA_FAILOVER_ACCOUNT = {
+    "api_url": os.getenv("WA_FAILOVER_API_URL") or WA_API_URL,
+    "api_key": (
+        os.getenv("INACTIVE_60_DAYS_WA_FAILOVER_API_KEY")
+        or os.getenv("WA_FAILOVER_API_KEY")
+    ),
+    "template_id": os.getenv("INACTIVE_60_DAYS_WA_FAILOVER_TEMPLATE_ID"),
+}
 SEND_MESSAGES = True
 CAMPAIGN_CHANNEL = "WA"
 CAMPAIGN_NAME = "60 Days Inactive"
@@ -375,9 +400,8 @@ def build_send_jobs(mysql_conn, users, active_lenders, rules_by_lender):
     return jobs, skipped_invalid_mobile, skipped_lt_two_lenders
 
 
-def send_whatsapp(job):
+def send_whatsapp(job, mysql_conn):
     payload = {
-        "template": WA_TEMPLATE_ID,
         "phone": job["phone"],
         "is_short_url": "0",
         "message": {
@@ -389,27 +413,16 @@ def send_whatsapp(job):
             "button": {"url": job["offer_url"]},
         },
     }
-    headers = {
-        "api_key": WA_API_KEY,
-        "Content-Type": "application/json",
-    }
-
-    response = requests.post(
-        WA_API_URL, json=payload, headers=headers, timeout=30
+    return send_whatsapp_with_failover(
+        mysql_conn,
+        WA_FAILOVER_STATE_KEY,
+        payload,
+        WA_PRIMARY_ACCOUNT,
+        WA_FAILOVER_ACCOUNT,
     )
-    try:
-        body = response.json() if response.text else {}
-    except json.JSONDecodeError:
-        body = {}
-
-    if response.status_code != 200:
-        raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
-    if body.get("status") not in (True, "true", "success"):
-        raise RuntimeError(f"WA API rejected message: {response.text}")
-    return body
 
 
-def insert_campaign_record(mysql_conn, submitted_count, stats=None):
+def insert_campaign_record(mysql_conn, submitted_count, stats=None, template=None):
     with mysql_conn.cursor() as cursor:
         cursor.execute(
             """
@@ -422,7 +435,7 @@ def insert_campaign_record(mysql_conn, submitted_count, stats=None):
                 CAMPAIGN_CHANNEL,
                 int(submitted_count),
                 json.dumps(stats or {}, ensure_ascii=False),
-                WA_TEMPLATE_ID,
+                template or WA_TEMPLATE_ID,
                 CAMPAIGN_NAME,
             ),
         )
@@ -505,7 +518,9 @@ def process_inactive_60_days_whatsapp(argv=None):
             print(f"Total recipients: {len(jobs)}")
             return []
 
+        ensure_wa_failover_state(mysql_conn, WA_FAILOVER_STATE_KEY)
         sent_jobs = []
+        wa_templates_used = []
         failed = 0
         for job in jobs:
             print(
@@ -514,19 +529,37 @@ def process_inactive_60_days_whatsapp(argv=None):
                 f"lenders={job['lender_name_1']}/{job['lender_name_2']})..."
             )
             try:
-                result = send_whatsapp(job)
+                result, wa_account = send_whatsapp(job, mysql_conn)
                 print(f"  Sent: {result}")
+                if wa_account["template_id"] not in wa_templates_used:
+                    wa_templates_used.append(wa_account["template_id"])
                 sent_jobs.append(job)
+            except WhatsAppFailoverConfigurationError:
+                raise
             except Exception as exc:
                 failed += 1
                 print(f"  Failed: {exc}", file=sys.stderr)
+                if isinstance(exc, WhatsAppAPIError) and exc.failover_state:
+                    state = exc.failover_state
+                    print(
+                        "  Matching WhatsApp error (HTTP 422, code 1353): "
+                        f"{state['failure_count']}/{WA_FAILOVER_THRESHOLD}"
+                    )
+                    if state["failover_active"]:
+                        print(
+                            "  WhatsApp failover threshold reached; "
+                            "the backup account will be used for subsequent sends."
+                        )
 
         stats = {
             "eligible_pair_users": len(jobs),
             "skipped_lt_two_lenders": skipped_lt_two,
             "skipped_invalid_mobile": skipped_invalid_mobile,
         }
-        campaign_id = insert_campaign_record(mysql_conn, len(sent_jobs), stats)
+        template_label = " -> ".join(wa_templates_used) or WA_TEMPLATE_ID
+        campaign_id = insert_campaign_record(
+            mysql_conn, len(sent_jobs), stats, template_label
+        )
         print(
             f"Done. Sent={len(sent_jobs)}, Failed={failed}, "
             f"mf_campaigns.id={campaign_id}, stats={stats}"

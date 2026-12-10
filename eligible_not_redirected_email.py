@@ -133,7 +133,7 @@ def resolve_offer_url(lender_id, application_id, lender_name=None):
         url = FALLBACK_OFFER_URL
     return append_email_remarketing_params(url, application_id)
 
-EMAIL_SUBJECT_TEMPLATE = "Your Pre-Qualified Loan Offer from {lendername}"
+EMAIL_SUBJECT_TEMPLATE = "{name}, your ₹{amount} pre-qualified offer from {lendername} expires in 2 days. Claim it now."
 
 EMAIL_BODY_TEMPLATE = """
 <!DOCTYPE html>
@@ -453,8 +453,13 @@ def fetch_application_user_details(mysql_conn, application_ids):
         return {int(row["application_id"]): row for row in cursor.fetchall()}
 
 
-def build_personalized_subject(lendername):
-    return EMAIL_SUBJECT_TEMPLATE.format(lendername=lendername)
+def build_personalized_subject(name, lendername, offer_amount):
+    first_name = (name or "User").strip().split()[0]
+    return EMAIL_SUBJECT_TEMPLATE.format(
+        name=first_name,
+        lendername=lendername,
+        amount=offer_amount,
+    )
 
 
 def build_personalized_html(lendername, name, offer_amount, expiry_date, url):
@@ -759,7 +764,7 @@ def build_send_jobs(targets, details_by_app, disbursed_user_ids=None):
         offer_url = resolve_offer_url(
             target["lender_id"], application_id, lendername
         )
-        subject = build_personalized_subject(lendername)
+        subject = build_personalized_subject(name, lendername, offer_amount)
         html_body = build_personalized_html(
             lendername=lendername,
             name=name,

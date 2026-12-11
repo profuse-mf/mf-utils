@@ -376,6 +376,15 @@ FAST_RUPEES_STATUS_API_URL = _env("FAST_RUPEES_STATUS_API_URL") or (
 # Override if mf_lenders.id differs; otherwise script resolves by lender_name.
 FAST_RUPEES_LENDER_ID = _env("FAST_RUPEES_LENDER_ID",20)
 
+# CallMe Loan lead status API details
+CALLME_LOAN_BASE_URL = _env("CALLME_LOAN_BASE_URL", "") or "https://ydopy.com/cmlext"
+CALLME_LOAN_STATUS_PATH = _env("CALLME_LOAN_STATUS_PATH", "/api/lead/status")
+CALLME_LOAN_API_KEY = _env("CALLME_LOAN_API_KEY", "qWuiEVyJ44qVQnOXGAECU-BnhtYrmNZ5tXu1DyLoO5Y")
+CALLME_LOAN_STATUS_API_URL = _env("CALLME_LOAN_STATUS_API_URL") or (
+    f"{CALLME_LOAN_BASE_URL}{CALLME_LOAN_STATUS_PATH}"
+)
+CALLME_LOAN_LENDER_ID = _env("CALLME_LOAN_LENDER_ID",35)
+
 #Kreditbuddha lead status api details
 KREDITBUDDHA_BASE_URL = _env("KREDITBUDDHA_BASE_URL") or "https://partner-api.kreditbuddha.com/api/v1"
 KREDITBUDDHA_STATUS_PATH = _env("KREDITBUDDHA_STATUS_PATH", "/leads/get-lead-status")

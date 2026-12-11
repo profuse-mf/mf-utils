@@ -1,7 +1,9 @@
 import argparse
 import html
+import re
 import sys
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit, urlunsplit
 
 import pymysql
 from pepipost.exceptions.api_exception import APIException
@@ -23,13 +25,27 @@ ALL_OFFERS_URL = "https://moneyfatafat.com/"
 
 DB_CONFIG = db_config()
 
+
+def set_welcome_mail_source(url):
+    parts = urlsplit(url.strip())
+    query = re.sub(
+        r"(^|&)source=[^&#]*",
+        r"\1source=welcome_mail",
+        parts.query,
+    )
+    if not re.search(r"(^|&)source=", query):
+        query = f"{query}&source=welcome_mail" if query else "source=welcome_mail"
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, query, parts.fragment)
+    )
+
+
 def fetch_recent_eligible_offers():
     cutoff = datetime.now() - timedelta(minutes=1)
     conn = pymysql.connect(**DB_CONFIG)
     try:
         with conn.cursor() as cursor:
-            cursor.execute(
-                """
+            query = """
                 SELECT
                     u.id AS user_id,
                     u.name,
@@ -53,9 +69,10 @@ def fetch_recent_eligible_offers():
                   )
                   AND lender.redirect_url IS NOT NULL
                   AND TRIM(lender.redirect_url) != ''
-                """.format(email_col=sql_aes_decrypt("u.email", "email")),
-                (cutoff,),
-            )
+                """.format(email_col=sql_aes_decrypt("u.email", "email"))
+            params = (cutoff,)
+            print(cursor.mogrify(query, params))
+            cursor.execute(query, params)
             return cursor.fetchall()
     finally:
         conn.close()
@@ -86,7 +103,7 @@ def get_eligible_recipients(eligible_offers):
         recipient["offers"].append(
             {
                 "lender_name": (offer.get("lender_name") or "Lender").strip(),
-                "url": offer["redirect_url"].strip(),
+                "url": set_welcome_mail_source(offer["redirect_url"]),
             }
         )
 

@@ -9,7 +9,6 @@ leadId is taken from lead_master.lender_ref_id (lead_create leadID).
 """
 
 import argparse
-import base64
 import json
 import sys
 import time
@@ -19,11 +18,9 @@ import urllib.request
 import pymysql
 
 from config import (
-    FASTSALARY_ACCESS_KEY,
     FASTSALARY_API_CREDENTIAL,
     FASTSALARY_BASE_URL,
     FASTSALARY_LENDER_ID,
-    FASTSALARY_SECRET_KEY,
     FASTSALARY_STATUS_API_URL,
     db_config,
 )
@@ -56,38 +53,15 @@ ORDER BY lm.id
 """
 
 def resolve_api_credential():
-    """Match mf-api fastsalary.controller.js resolveApiCredential."""
-    precomputed = str(FASTSALARY_API_CREDENTIAL or "").strip()
-    if precomputed:
-        return precomputed
-
-    access = str(FASTSALARY_ACCESS_KEY or "").strip()
-    secret = str(FASTSALARY_SECRET_KEY or "").strip()
-    if not access and not secret:
-        return ""
-
-    if secret and not access:
-        return secret
-
-    if access and secret:
-        try:
-            decoded = base64.b64decode(secret).decode("utf-8")
-            if decoded.startswith(f"{access}:"):
-                return secret
-        except Exception:
-            pass
-        return base64.b64encode(f"{access}:{secret}".encode("utf-8")).decode("ascii")
-
-    return ""
+    """Return the configured x-api-credential value without re-encoding it."""
+    return str(FASTSALARY_API_CREDENTIAL or "").strip()
 
 def require_config():
     missing = []
     if not FASTSALARY_STATUS_API_URL:
         missing.append("FASTSALARY_STATUS_API_URL / FASTSALARY_BASE_URL")
     if not resolve_api_credential():
-        missing.append(
-            "FASTSALARY_API_CREDENTIAL or FASTSALARY_ACCESS_KEY + FASTSALARY_SECRET_KEY"
-        )
+        missing.append("FASTSALARY_API_CREDENTIAL")
     if missing:
         raise RuntimeError(
             "Fastsalary config missing. Set in .env: " + ", ".join(missing)

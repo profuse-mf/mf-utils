@@ -1,7 +1,7 @@
 """Fetch a CallMe Loan lead status by lead ID."""
 
 import argparse
-from datetime import time
+import time
 import json
 import sys
 import urllib.error
@@ -27,7 +27,7 @@ SELECT
     lm.user_id,
     lm.application_id,
     lm.lender_id,
-    lm.lender_ref_id,
+    lm.lender_ref_id
 FROM lead_master AS lm
 JOIN mf_users AS u ON u.id = lm.user_id
 WHERE lm.lender_id = %s

@@ -125,7 +125,7 @@ def resolve_lender_id():
                 ORDER BY id
                 LIMIT 1
                 """,
-                ("%paysalary%", "%paysalary%"),
+                ("%paysalaryloan%", "%paysalaryloan%"),
             )
             row = cursor.fetchone()
             if not row:

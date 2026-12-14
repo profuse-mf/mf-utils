@@ -176,6 +176,7 @@ def fetch_paysalaryloan_status(application_id):
         url,
         headers={
             "Accept": "application/json",
+            "User-Agent": "MoneyFatafat-PSL/1.0",
             "X-Partner": str(PAYSALARY_LOAN_PARTNER).strip(),
             "X-API-Key": str(PAYSALARY_LOAN_API_KEY).strip(),
             "X-Access-Key": str(PAYSALARY_LOAN_ACCESS_KEY).strip(),

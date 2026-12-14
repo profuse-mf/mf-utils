@@ -61,6 +61,7 @@ def fetch_recent_eligible_offers():
                 INNER JOIN mf_lenders AS lender
                     ON lender.id = bre.lender_id
                 WHERE u.status = 1
+                                    AND u.created >= %s
                   AND bre.created >= %s
                   AND (
                       bre.criteria_missed IS NULL
@@ -70,7 +71,7 @@ def fetch_recent_eligible_offers():
                   AND lender.redirect_url IS NOT NULL
                   AND TRIM(lender.redirect_url) != ''
                 """.format(email_col=sql_aes_decrypt("u.email", "email"))
-            params = (cutoff,)
+            params = (cutoff, cutoff)
             print(cursor.mogrify(query, params))
             cursor.execute(query, params)
             return cursor.fetchall()

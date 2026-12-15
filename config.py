@@ -397,3 +397,8 @@ KREDITBUDDHA_STATUS_API_URL = _env("KREDITBUDDHA_STATUS_API_URL") or (
 )
 
 KREDITBUDDHA_LENDER_ID = _env("KREDITBUDDHA_LENDER_ID", 32)
+
+# RuleMudra lead status API details
+RULEMUDRA_BASE_URL = _env("RULEMUDRA_BASE_URL") or "https://api-backend-web.rulemudra.com/partner/v1"
+RULEMUDRA_API_KEY = _env("RULEMUDRA_API_KEY","rm_live_9c052f090a1e705d30f6f14f5e4cf8e5")
+RULEMUDRA_LENDER_ID = _env("RULEMUDRA_LENDER_ID")

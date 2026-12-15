@@ -1,4 +1,63 @@
-"""PaySalaryLoan lead and disbursal status synchronization."""
+"""Synchronize PaySalaryLoan lead and disbursal statuses with the local database.
+
+Purpose
+-------
+This script polls PaySalaryLoan for leads submitted by MoneyFatafat and stores
+both the latest API response and normalized status fields. It is the status
+counterpart to the PaySalaryLoan lead-submission integration.
+
+How it works
+------------
+1. Selects active PaySalaryLoan leads from ``lead_master``. The script uses
+   ``PAYSALARY_LOAN_LENDER_ID`` when configured, or resolves the lender ID by
+   searching ``mf_lenders`` for a PaySalaryLoan name.
+2. By default, processes only leads created within the most recent 30 days.
+   Use ``--all`` to process every matching lead.
+3. Skips terminal leads whose ``disburse_status`` is already disbursed,
+   clawback, or rejected, and skips leads without ``lender_ref_id``.
+4. Calls ``GET <base_url>/leads/<lender_ref_id>/status`` using the partner,
+   API key, access key, timestamp, request ID, and HMAC-SHA256 signature headers
+   configured in ``config.py``.
+5. Normalizes the API ``status`` value, writes it to ``lead_master``, and also
+   updates ``mf_disbursals`` and the lender-status history/current tables through
+   ``persist_lender_status_poll``.
+
+Status mapping
+--------------
+Supported lead statuses are RECEIVED, QUALIFIED, NOT_QUALIFIED, APPROVED,
+REJECTED, DISBURSED, and NOT_DISBURSED. Rejections include a normalized reason
+as ``rejected: <reason>`` and NOT_QUALIFIED becomes ``not_qualified``.
+
+The ``DISBURSED`` and ``CLAWBACK`` callback mapper is also included for lender
+callbacks: DISBURSED maps to ``disbursed`` with ``disbursed_at`` as the date,
+while CLAWBACK maps to ``clawback: <reason>``. Callback reasons are restricted
+to FRAUD, FIRST_PAYMENT_DEFAULT, COOLING_OFF_CANCELLED, and
+DISBURSAL_REVERSED.
+
+Persistence and failure handling
+--------------------------------
+Every API response or error is recorded in the shared lender-status log tables.
+A valid status response also updates lead/disbursal fields. An HTTP/API or
+mapping error is logged with ``apply_to_lead_and_disbursals=False`` so an
+invalid response does not overwrite known lead status fields.
+
+Configuration
+-------------
+Set these environment variables in ``.env`` when overriding defaults:
+``PAYSALARY_LOAN_BASE_URL``, ``PAYSALARY_LOAN_PARTNER``,
+``PAYSALARY_LOAN_API_KEY``, ``PAYSALARY_LOAN_ACCESS_KEY``,
+``PAYSALARY_LOAN_SECRET``, and ``PAYSALARY_LOAN_LENDER_ID``.
+
+Examples
+--------
+Process leads from the last 30 days::
+
+    python paysalaryloan_status.py
+
+Process every matching lead::
+
+    python paysalaryloan_status.py --all
+"""
 
 import argparse
 import hashlib

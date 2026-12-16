@@ -59,7 +59,7 @@ WA_SOURCE = "partial_wa_retargeting"
 # WhatsApp button URL (Trackier campaign 215).
 WA_OFFER_URL = (
     "https://profuse.gotrackier.com/click"
-    "?campaign_id=215&pub_id=302&source=API_repeat_user"
+    "?campaign_id=215&pub_id=302&source=API_repeat_user&p2=partial"
 )
 
 WA_API_URL = CONFIG_WA_API_URL or "https://utilsapi.smsmsg.in/waba/sendmessage"

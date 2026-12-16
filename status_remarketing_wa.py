@@ -49,7 +49,7 @@ MYSQL_CONFIG = db_config()
 
 WA_API_URL = CONFIG_WA_API_URL or "https://utilsapi.smsmsg.in/waba/sendmessage"
 WA_API_KEY = CONFIG_WA_API_KEY or "e6eb44d10c5bea3233cf88e6dfa2b234"
-WA_TEMPLATE_ID = "1885899882825911"
+WA_TEMPLATE_ID = "1650103883055829"
 WA_FAILOVER_STATE_KEY = "status_remarketing_wa"
 WA_PRIMARY_ACCOUNT = {
     "api_url": WA_API_URL,
@@ -74,7 +74,7 @@ OFFER_AMOUNT_FALLBACK = 25000
 TRACKIER_SOURCE = "wa_status_remarketing"
 CHECK_STATUS_URL = (
     "https://moneyfatafat.com/apply"
-    "?source=wa_status_remarketing&p1={application_id}"
+    "?source=wa_status_remarketing&p1={application_id}&p2=status"
 )
 
 

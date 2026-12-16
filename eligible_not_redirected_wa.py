@@ -154,7 +154,7 @@ def append_wa_remarketing_params(url, application_id):
     separator = "&" if "?" in url else "?"
     return (
         f"{url}{separator}source={WA_REMARKETING_SOURCE}"
-        f"&p1={application_id}"
+        f"&p1={application_id}&p2=remarketing"
     )
 
 

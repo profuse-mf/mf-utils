@@ -69,7 +69,7 @@ CAMPAIGN_NAME = "60 Days Inactive"
 INACTIVE_DAYS = 60
 OFFER_URL = (
     "https://profuse.gotrackier.com/click"
-    "?campaign_id=231&pub_id=304&source=WA_60_days&utm_channel=WA"
+    "?campaign_id=231&pub_id=304&source=WA_60_days&utm_channel=WA&p2=60_days"
 )
 
 # WA campaigns only target these lenders (status=1 still required).

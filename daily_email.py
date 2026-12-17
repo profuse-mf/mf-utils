@@ -209,10 +209,7 @@ def build_send_request(recipient, subject):
     email_recipient.email = recipient["email"]
     email_recipient.name = recipient["name"]
     personalization.to.append(email_recipient)
-    personalization.headers = {
-        "xapiheader": f"WELCM-{datetime.now().strftime('%d-%m-%Y')}"
-    }
-
+    personalization.token_to = f"WELCM-{datetime.now().strftime('%d-%m-%Y')}"
     body.personalizations = [personalization]
     body.tags = ["MoneyFatafat", "EligibleLenderOffers"]
     return body

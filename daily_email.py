@@ -192,7 +192,7 @@ def build_html_body(recipient):
     )
 
 
-def build_send_request(recipient, subject):
+def build_send_request(recipient, subject, xapiheader=None):
     body = Send()
     body.mfrom = From()
     body.mfrom.email = FROM_EMAIL
@@ -209,16 +209,17 @@ def build_send_request(recipient, subject):
     email_recipient.email = recipient["email"]
     email_recipient.name = recipient["name"]
     personalization.to.append(email_recipient)
-    personalization.token_to = f"WELCM-{datetime.now().strftime('%d-%m-%Y')}"
+    personalization.token_to = xapiheader or f"WELCM-{datetime.now().strftime('%d-%m-%Y')}"
     body.personalizations = [personalization]
     body.tags = ["MoneyFatafat", "EligibleLenderOffers"]
     return body
 
 
-def send_email_via_pepipost(recipient, subject):
+def send_email_via_pepipost(recipient, subject,xapiheader=None):
     client = PepipostClient(PEPIPOST_API_KEY)
     mail_send_controller = client.mail_send
-    body = build_send_request(recipient, subject)
+    xapiheader = f"WELCM-{datetime.now().strftime('%d-%m-%Y')}"
+    body = build_send_request(recipient, subject, xapiheader=xapiheader)
     return mail_send_controller.create_generatethemailsendrequest(body)
 
 
@@ -279,7 +280,7 @@ def send_eligible_lender_emails(argv=None):
     for recipient in recipients:
         print(f"Sending eligible lender offers to {recipient['email']}...")
         try:
-            result = send_email_via_pepipost(recipient, SUBJECT)
+            result = send_email_via_pepipost(recipient, SUBJECT, xapiheader)
         except APIException as exc:
             raise RuntimeError(
                 f"Pepipost API error for {recipient['email']}: {exc}"

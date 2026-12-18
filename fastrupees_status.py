@@ -1,7 +1,8 @@
 """Fetch a Fastrupees lead status by lead ID."""
 
 import argparse
-from datetime import time
+import time
+from datetime import datetime
 import json
 import sys
 import urllib.error

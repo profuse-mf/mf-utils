@@ -280,6 +280,7 @@ def send_eligible_lender_emails(argv=None):
     for recipient in recipients:
         print(f"Sending eligible lender offers to {recipient['email']}...")
         try:
+            xapiheader = f"WELCM-{datetime.now().strftime('%d-%m-%Y')}"
             result = send_email_via_pepipost(recipient, SUBJECT, xapiheader)
         except APIException as exc:
             raise RuntimeError(

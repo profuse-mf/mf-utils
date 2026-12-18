@@ -26,7 +26,6 @@ from config import (
     SALARYTOPUP_BASE_URL,
     SALARYTOPUP_LENDER_ID,
     SALARYTOPUP_PARTNER_API_KEY,
-    SALARYTOPUP_PARTNER_ID,
     SALARYTOPUP_PARTNER_USERNAME,
     SALARYTOPUP_STATUS_API_URL,
     db_config,
@@ -52,7 +51,7 @@ SELECT
     lm.lender_ref_id,
     {mobile_col},
     {pan_col},
-    {email_col},
+    {email_col}
 FROM lead_master AS lm
 JOIN mf_users AS u ON u.id = lm.user_id
 WHERE lm.lender_id = %s
@@ -131,7 +130,7 @@ def fetch_leads(include_all=False):
 
 def fetch_salarytopup_status(phone, pan,email):
     payload = {
-        "phone": phone,
+        "mobile": phone,
         "pan": pan,
         "email": email,
     }
@@ -139,6 +138,7 @@ def fetch_salarytopup_status(phone, pan,email):
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
+        "User-Agent": "MoneyFatafat-PSL/1.0",
         "x-partner-username": SALARYTOPUP_PARTNER_USERNAME,
         "x-partner-api-key": SALARYTOPUP_PARTNER_API_KEY,
     }
@@ -252,7 +252,7 @@ def process_salarytopup_statuses(include_all=False):
 
     print(f"SalaryTopUp status URL: {SALARYTOPUP_STATUS_API_URL}")
     print(f"SalaryTopUp base URL: {SALARYTOPUP_BASE_URL}")
-    print(f"lender_id={SALARYTOPUP_LENDER_ID}, partner_id={SALARYTOPUP_PARTNER_ID}")
+    print(f"lender_id={SALARYTOPUP_LENDER_ID}")
     window = "all time" if include_all else f"last {STALE_DAYS} days"
     print(f"Found {len(leads)} lead(s) ({window})")
 

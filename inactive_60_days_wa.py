@@ -5,11 +5,11 @@ Audience:
   created in the last 60 days.
 
 For each such user:
-  1. Run BRE against allowlisted mf_lenders with status=1 using mf_lender_rules
+  1. Run BRE against all mf_lenders with status=1 using mf_lender_rules
      (same evaluateRule logic as mf-api apply loan).
-     Allowlist: Toofanloan, Actoloan, Salary Brother, Salary Top Up,
-     Rupeedhan, CreditSea, B4Salary, Paytrust.
-  2. Keep only eligible lenders; sort by LENDER_PRIORITY.
+  2. Keep only eligible lenders; order them with campaign_lender_priority:
+     priority and newly created lenders first in random order, then the
+     other lenders in random order (fixed per user per day).
   3. Need at least 2 eligible lenders — otherwise skip the user.
   4. Send WA template with placeholders [name, lender1, lender2].
 
@@ -33,6 +33,7 @@ from collections import defaultdict
 
 import pymysql
 
+from campaign_lender_priority import IS_NEW_SQL, order_lender_ids
 from config import db_config
 from mf_user_crypto import sql_aes_decrypt
 from wa_failover import (
@@ -45,6 +46,7 @@ from wa_failover import (
 
 MYSQL_CONFIG = db_config()
 
+# REPLACE these 3 lines with the same 3 lines from your current server file.
 WA_API_URL = "https://utilsapi.smsmsg.in/waba/sendmessage"
 WA_API_KEY = "e6eb44d10c5bea3233cf88e6dfa2b234"
 WA_TEMPLATE_ID = "1181630751135733"
@@ -70,32 +72,6 @@ INACTIVE_DAYS = 60
 OFFER_URL = (
     "https://profuse.gotrackier.com/click"
     "?campaign_id=231&pub_id=304&source=WA_60_days&utm_channel=WA&p2=60_days"
-)
-
-# WA campaigns only target these lenders (status=1 still required).
-# IDs from mf_lenders / sync_trackier_clicks; names are fallback match keys.
-WA_TARGET_LENDER_IDS = frozenset({4, 12, 14, 15, 16, 18, 21, 23})
-WA_TARGET_LENDER_NAME_KEYS = (
-    "toofan",  # Toofanloan
-    "actoloan",
-    "salarybrother",
-    "salarytopup",
-    "rupeedhan",
-    "creditsea",
-    "b4salary",  # B4Salary / B$Salary
-    "paytrust",
-)
-
-# Priority among allowlisted eligible lenders (P1 highest).
-LENDER_PRIORITY = (
-    (14, ("rupeedhan",)),  # P1 Rupeedhan
-    (15, ("toofan",)),  # P2 Toofanloan
-    (12, ("creditsea",)),  # P3 CreditSea
-    (16, ("b4salary",)),  # P4 B4Salary
-    (18, ("actoloan",)),  # P5 Actoloan
-    (21, ("paytrust",)),  # P6 Paytrust
-    (4, ("salarytopup",)),  # P7 Salary Top Up
-    (23, ("salarybrother",)),  # P8 Salary Brother
 )
 
 INACTIVE_USERS_QUERY = f"""
@@ -161,39 +137,21 @@ def _extract_leading_int(value):
         return None
 
 
-def normalize_lender_key(lender_name):
-    return re.sub(r"[^a-z0-9]", "", (lender_name or "").lower())
-
-
-def is_wa_target_lender(lender_id, lender_name):
-    try:
-        if lender_id is not None and int(lender_id) in WA_TARGET_LENDER_IDS:
-            return True
-    except (TypeError, ValueError):
-        pass
-    key = normalize_lender_key(lender_name)
-    return any(token in key for token in WA_TARGET_LENDER_NAME_KEYS)
-
-
-def lender_priority_rank(lender_id, lender_name):
-    """Lower rank = higher priority. Unlisted lenders sort after priority list by lender_id."""
-    key = normalize_lender_key(lender_name)
-    for index, (priority_id, names) in enumerate(LENDER_PRIORITY):
-        if priority_id is not None and int(lender_id) == int(priority_id):
-            return index
-        if any(name in key for name in names):
-            return index
-    return len(LENDER_PRIORITY) + int(lender_id)
-
-
-def sort_lenders_by_priority(lenders):
-    return sorted(
-        lenders,
-        key=lambda row: (
-            lender_priority_rank(row["id"], row.get("lender_name")),
-            int(row["id"]),
-        ),
+def sort_lenders_by_priority(user_id, lenders):
+    """Order this user's eligible lenders with the shared campaign rule."""
+    lenders_by_id = {int(row["id"]): row for row in lenders}
+    ordered_ids = order_lender_ids(
+        user_id,
+        [
+            {
+                "lender_id": lender_id,
+                "lender_name": row.get("lender_name"),
+                "is_new": row["is_new"],
+            }
+            for lender_id, row in lenders_by_id.items()
+        ],
     )
+    return [lenders_by_id[lender_id] for lender_id in ordered_ids]
 
 
 def build_user_object(user_row):
@@ -223,19 +181,14 @@ def fetch_inactive_users(mysql_conn):
 def fetch_active_lenders(mysql_conn):
     with mysql_conn.cursor() as cursor:
         cursor.execute(
-            """
-            SELECT id, lender_name, lender_type, product_offering
+            f"""
+            SELECT id, lender_name, lender_type, product_offering, {IS_NEW_SQL}
             FROM mf_lenders
             WHERE status = 1
             ORDER BY id
             """
         )
-        rows = cursor.fetchall()
-    return [
-        row
-        for row in rows
-        if is_wa_target_lender(row.get("id"), row.get("lender_name"))
-    ]
+        return cursor.fetchall()
 
 
 def fetch_active_lender_rules(mysql_conn, lender_ids):
@@ -375,7 +328,7 @@ def build_send_jobs(mysql_conn, users, active_lenders, rules_by_lender):
             eligible = find_eligible_lenders(
                 cursor, user_object, active_lenders, rules_by_lender
             )
-            prioritized = sort_lenders_by_priority(eligible)
+            prioritized = sort_lenders_by_priority(user["user_id"], eligible)
             if len(prioritized) < 2:
                 skipped_lt_two_lenders += 1
                 continue
@@ -487,6 +440,13 @@ def process_inactive_60_days_whatsapp(argv=None):
             f"Active lenders={len(active_lenders)}, "
             f"active rules={len(rules)}"
         )
+        for row in active_lenders:
+            # A lender with 0 rules counts as eligible for every user.
+            print(
+                f"  lender_id={row['id']} ({row.get('lender_name')}): "
+                f"rules={len(rules_by_lender.get(int(row['id']), []))}, "
+                f"new={int(bool(row['is_new']))}"
+            )
         print(f"Template: {WA_TEMPLATE_ID}")
         print(f"Button URL: {OFFER_URL}")
 

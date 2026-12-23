@@ -5,13 +5,20 @@ Audience:
   created in the last 60 days.
 
 For each such user:
-  1. Run BRE against all mf_lenders with status=1 using mf_lender_rules
-     (same evaluateRule logic as mf-api apply loan).
+  1. Run BRE against mf_lenders with status=1 using mf_lender_rules
+     (same evaluateRule logic as mf-api apply loan). CAMPAIGN_OPTION sets
+     which lenders are used.
   2. Keep only eligible lenders; order them with campaign_lender_priority:
      priority and newly created lenders first in random order, then the
      other lenders in random order (fixed per user per day).
   3. Need at least 2 eligible lenders — otherwise skip the user.
   4. Send WA template with placeholders [name, lender1, lender2].
+
+CAMPAIGN_OPTION:
+  "A" = all active lenders, at most DAILY_LIMIT messages a day, and nobody
+        messaged by this campaign in the last REPEAT_GAP_DAYS days.
+        Each send is saved in the mf_wa_sends table (created on first send).
+  "B" = only the 8 lenders in WA_TARGET_LENDER_*, no daily limit, no skipping.
 
 WA template 1181630751135733 :
   placeholders = [Name, LenderName1, LenderName2]
@@ -69,6 +76,27 @@ CAMPAIGN_CHANNEL = "WA"
 CAMPAIGN_NAME = "60 Days Inactive"
 
 INACTIVE_DAYS = 60
+
+# "A" = all lenders + daily limit + skip recently messaged. "B" = 8 lenders only.
+CAMPAIGN_OPTION = "A"
+DAILY_LIMIT = 8000  # option A only
+REPEAT_GAP_DAYS = 30  # option A only
+if CAMPAIGN_OPTION not in ("A", "B"):
+    raise ValueError('CAMPAIGN_OPTION must be "A" or "B"')
+
+# Option B only targets these lenders (status=1 still required).
+# IDs from mf_lenders / sync_trackier_clicks; names are fallback match keys.
+WA_TARGET_LENDER_IDS = frozenset({4, 12, 14, 15, 16, 18, 21, 23})
+WA_TARGET_LENDER_NAME_KEYS = (
+    "toofan",  # Toofanloan
+    "actoloan",
+    "salarybrother",
+    "salarytopup",
+    "rupeedhan",
+    "creditsea",
+    "b4salary",  # B4Salary / B$Salary
+    "paytrust",
+)
 OFFER_URL = (
     "https://profuse.gotrackier.com/click"
     "?campaign_id=231&pub_id=304&source=WA_60_days&utm_channel=WA&p2=60_days"
@@ -137,6 +165,13 @@ def _extract_leading_int(value):
         return None
 
 
+def is_wa_target_lender(lender_id, lender_name):
+    if int(lender_id) in WA_TARGET_LENDER_IDS:
+        return True
+    key = re.sub(r"[^a-z0-9]", "", (lender_name or "").lower())
+    return any(token in key for token in WA_TARGET_LENDER_NAME_KEYS)
+
+
 def sort_lenders_by_priority(user_id, lenders):
     """Order this user's eligible lenders with the shared campaign rule."""
     lenders_by_id = {int(row["id"]): row for row in lenders}
@@ -188,7 +223,60 @@ def fetch_active_lenders(mysql_conn):
             ORDER BY id
             """
         )
-        return cursor.fetchall()
+        rows = cursor.fetchall()
+    if CAMPAIGN_OPTION == "A":
+        return rows
+    return [
+        row for row in rows if is_wa_target_lender(row["id"], row.get("lender_name"))
+    ]
+
+
+def ensure_wa_sends_table(mysql_conn):
+    with mysql_conn.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS mf_wa_sends (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                campaign_name VARCHAR(100) NOT NULL,
+                user_id BIGINT UNSIGNED NOT NULL,
+                created DATETIME NOT NULL,
+                KEY idx_campaign_created (campaign_name, created)
+            )
+            """
+        )
+    mysql_conn.commit()
+
+
+def fetch_recent_sends(mysql_conn):
+    """Return (user_ids messaged in the last REPEAT_GAP_DAYS days, sent today)."""
+    with mysql_conn.cursor() as cursor:
+        # A dry run never creates the table, so it may not exist yet.
+        cursor.execute("SHOW TABLES LIKE 'mf_wa_sends'")
+        if not cursor.fetchall():
+            return set(), 0
+        cursor.execute(
+            """
+            SELECT user_id, DATE(created) = CURDATE() AS is_today
+            FROM mf_wa_sends
+            WHERE campaign_name = %s
+              AND created >= NOW() - INTERVAL %s DAY
+            """,
+            (CAMPAIGN_NAME, REPEAT_GAP_DAYS),
+        )
+        rows = cursor.fetchall()
+    return {int(row["user_id"]) for row in rows}, sum(int(row["is_today"]) for row in rows)
+
+
+def record_wa_send(mysql_conn, user_id):
+    with mysql_conn.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO mf_wa_sends (campaign_name, user_id, created)
+            VALUES (%s, %s, NOW())
+            """,
+            (CAMPAIGN_NAME, int(user_id)),
+        )
+    mysql_conn.commit()
 
 
 def fetch_active_lender_rules(mysql_conn, lender_ids):
@@ -427,6 +515,14 @@ def process_inactive_60_days_whatsapp(argv=None):
             users = [u for u in users if int(u["user_id"]) == args.user_id]
             print(f"Filtered to --user-id={args.user_id}: {len(users)} user(s)")
 
+        inactive_count = len(users)
+        skipped_recent = 0
+        sent_today = 0
+        if CAMPAIGN_OPTION == "A":
+            recent_user_ids, sent_today = fetch_recent_sends(mysql_conn)
+            users = [u for u in users if int(u["user_id"]) not in recent_user_ids]
+            skipped_recent = inactive_count - len(users)
+
         active_lenders = fetch_active_lenders(mysql_conn)
         lender_ids = [int(row["id"]) for row in active_lenders]
         rules = fetch_active_lender_rules(mysql_conn, lender_ids)
@@ -435,7 +531,12 @@ def process_inactive_60_days_whatsapp(argv=None):
             rules_by_lender[int(rule["lender_id"])].append(rule)
 
         print(f"Inactive window: no applications in last {INACTIVE_DAYS} days")
-        print(f"Inactive users found: {len(users)}")
+        print(f"Campaign option: {CAMPAIGN_OPTION}")
+        print(f"Inactive users found: {inactive_count}")
+        if CAMPAIGN_OPTION == "A":
+            print(
+                f"Skipped, messaged in last {REPEAT_GAP_DAYS} days: {skipped_recent}"
+            )
         print(
             f"Active lenders={len(active_lenders)}, "
             f"active rules={len(rules)}"
@@ -453,6 +554,14 @@ def process_inactive_60_days_whatsapp(argv=None):
         jobs, skipped_invalid_mobile, skipped_lt_two = build_send_jobs(
             mysql_conn, users, active_lenders, rules_by_lender
         )
+        eligible_users = len(jobs)
+        if CAMPAIGN_OPTION == "A":
+            jobs = jobs[: max(0, DAILY_LIMIT - sent_today)]
+            print(
+                f"Eligible users: {eligible_users}, daily limit: {DAILY_LIMIT}, "
+                f"already sent today: {sent_today}, "
+                f"left for later days: {eligible_users - len(jobs)}"
+            )
         print(
             f"Messages to send: {len(jobs)} "
             f"(invalid mobile={skipped_invalid_mobile}, "
@@ -479,6 +588,8 @@ def process_inactive_60_days_whatsapp(argv=None):
             return []
 
         ensure_wa_failover_state(mysql_conn, WA_FAILOVER_STATE_KEY)
+        if CAMPAIGN_OPTION == "A":
+            ensure_wa_sends_table(mysql_conn)
         sent_jobs = []
         wa_templates_used = []
         failed = 0
@@ -510,9 +621,13 @@ def process_inactive_60_days_whatsapp(argv=None):
                             "  WhatsApp failover threshold reached; "
                             "the backup account will be used for subsequent sends."
                         )
+            else:
+                # Not caught: if sends can't be saved, stop instead of repeating them.
+                if CAMPAIGN_OPTION == "A":
+                    record_wa_send(mysql_conn, job["user_id"])
 
         stats = {
-            "eligible_pair_users": len(jobs),
+            "eligible_pair_users": eligible_users,
             "skipped_lt_two_lenders": skipped_lt_two,
             "skipped_invalid_mobile": skipped_invalid_mobile,
         }

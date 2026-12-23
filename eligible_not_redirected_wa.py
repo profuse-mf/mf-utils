@@ -21,14 +21,14 @@ mf_disbursals.d_status in (Success, DISBURSED) — case-insensitive — for
 either lender_id 1 or 7.
 
 Target apps = A - B (- disbursed users for 1/7).
-Only these lenders are targeted: Toofanloan, Actoloan, Salary Brother,
-Salary Top Up, Rupeedhan, CreditSea, B4Salary, Paytrust.
+All active lenders (status=1) are included, same as the email campaign.
 At most one WA message per user. If a user is eligible for multiple
-lenders/apps, prefer LENDER_PRIORITY; lenders not on that list
-fall back to lowest lender_id. For the chosen lender, use the latest
-application_id for URL/amount.
+lenders/apps, campaign_lender_priority picks one: a random priority or
+newly created lender first, otherwise a random other lender (fixed per
+user per day). For the chosen lender, use the latest application_id for
+URL/amount.
 
-WA payload (template 3054991414849260):
+WA payload (template 1831038541462360):
   placeholders = [Name, OfferAmount/- , LenderName]
   button.url = Trackier / fallback URL with wa_remarketing params
   phone = 10-digit mobile (no +91 prefix)
@@ -54,6 +54,7 @@ from datetime import date, timedelta
 import clickhouse_connect
 import pymysql
 
+from campaign_lender_priority import IS_NEW_SQL, choose_lender_id
 from config import (
     CLICKHOUSE_DATABASE,
     CLICKHOUSE_HOST,
@@ -75,7 +76,7 @@ MYSQL_CONFIG = db_config()
 
 WA_API_URL = "https://utilsapi.smsmsg.in/waba/sendmessage"
 WA_API_KEY = "e6eb44d10c5bea3233cf88e6dfa2b234"
-WA_TEMPLATE_ID = "3054991414849260"
+WA_TEMPLATE_ID = "1831038541462360"
 WA_FAILOVER_STATE_KEY = "eligible_not_redirected_wa"
 WA_PRIMARY_ACCOUNT = {
     "api_url": WA_API_URL,
@@ -113,34 +114,6 @@ DEFAULT_DAY_OFFSETS = (1, 2, 3, 5, 7, 10, 15)
 DISBURSAL_EXCLUDE_LENDER_IDS = (1, 7)
 DISBURSAL_EXCLUDE_STATUSES = ("success", "disbursed")
 
-# WA campaigns only target these lenders (status=1 still required).
-# IDs from mf_lenders / sync_trackier_clicks; names are fallback match keys.
-WA_TARGET_LENDER_IDS = frozenset({4, 12, 14, 15, 16, 18, 21, 23})
-WA_TARGET_LENDER_NAME_KEYS = (
-    "toofan",  # Toofanloan
-    "actoloan",
-    "salarybrother",
-    "salarytopup",
-    "rupeedhan",
-    "creditsea",
-    "b4salary",  # B4Salary / B$Salary
-    "paytrust",
-)
-
-# Lender priority when a user is eligible for multiple lenders (P1 highest).
-# Only allowlisted status=1 lenders are loaded; names match loosely.
-# Lenders not listed fall back to lowest lender_id.
-LENDER_PRIORITY = (
-    (14, ("rupeedhan",)),  # P1 Rupeedhan
-    (15, ("toofan",)),  # P2 Toofanloan
-    (12, ("creditsea",)),  # P3 CreditSea
-    (16, ("b4salary",)),  # P4 B4Salary
-    (18, ("actoloan",)),  # P5 Actoloan
-    (21, ("paytrust",)),  # P6 Paytrust
-    (4, ("salarytopup",)),  # P7 Salary Top Up
-    (23, ("salarybrother",)),  # P8 Salary Brother
-)
-
 
 def _trackier_url(campaign_id):
     return (
@@ -174,6 +147,14 @@ LENDER_REDIRECT_URLS = {
     12: _trackier_url(235),  # CreditSea
     13: _trackier_url(234),  # PayMe
     14: _trackier_url(236),  # Rupeedhan
+    20: _trackier_url(247),  # Fast Rupees    
+    23: _trackier_url(253),  # Salary Brother 
+    24: _trackier_url(255),  # Turantloan     
+    28: _trackier_url(263),  # ATMCred        
+    32: _trackier_url(277),  # KreditBuddha   
+    35: _trackier_url(281),  # callmeloan     
+    37: _trackier_url(274),  # LoanOne        
+    38: _trackier_url(278),  # Payrupik   
 }
 
 
@@ -198,19 +179,14 @@ def get_clickhouse_client():
 def fetch_lenders(mysql_conn):
     with mysql_conn.cursor() as cursor:
         cursor.execute(
-            """
-            SELECT id, lender_name, product_offering, lender_type
+            f"""
+            SELECT id, lender_name, product_offering, lender_type, {IS_NEW_SQL}
             FROM mf_lenders
             WHERE status = 1
             ORDER BY id
             """
         )
-        rows = cursor.fetchall()
-    return [
-        row
-        for row in rows
-        if is_wa_target_lender(row.get("id"), row.get("lender_name"))
-    ]
+        return cursor.fetchall()
 
 
 def format_lender_display_name(lender_name, product_offering):
@@ -376,7 +352,7 @@ def fetch_application_user_details(mysql_conn, application_ids):
 
 
 def collect_eligible_not_redirected(mysql_conn, ch_client, target_dates):
-    """Return list of {lender_id, lender_name, application_id} for A - B."""
+    """Return list of {lender_id, lender_name, is_new, application_id} for A - B."""
     lenders = fetch_lenders(mysql_conn)
     targets = []
 
@@ -446,6 +422,7 @@ def collect_eligible_not_redirected(mysql_conn, ch_client, target_dates):
                 {
                     "lender_id": lender_id,
                     "lender_name": lender_name,
+                    "is_new": lender["is_new"],
                     "application_id": application_id,
                 }
             )
@@ -453,45 +430,12 @@ def collect_eligible_not_redirected(mysql_conn, ch_client, target_dates):
     return targets, disbursed_user_ids
 
 
-def normalize_lender_key(lender_name):
-    return re.sub(r"[^a-z0-9]", "", (lender_name or "").lower())
-
-
-def is_wa_target_lender(lender_id, lender_name):
-    try:
-        if lender_id is not None and int(lender_id) in WA_TARGET_LENDER_IDS:
-            return True
-    except (TypeError, ValueError):
-        pass
-    key = normalize_lender_key(lender_name)
-    return any(token in key for token in WA_TARGET_LENDER_NAME_KEYS)
-
-
-def lender_priority_rank(lender_id, lender_name):
-    """Lower rank = higher priority. Unlisted lenders sort after priority list by lender_id."""
-    key = normalize_lender_key(lender_name)
-    for index, (priority_id, names) in enumerate(LENDER_PRIORITY):
-        if priority_id is not None and int(lender_id) == int(priority_id):
-            return index
-        if any(name in key for name in names):
-            return index
-    return len(LENDER_PRIORITY) + int(lender_id)
-
-
-def lender_choice_sort_key(lender_id, lender_name, application_id):
-    """Prefer higher priority, then lower lender_id, then newer application."""
-    return (
-        lender_priority_rank(lender_id, lender_name),
-        int(lender_id),
-        -int(application_id),
-    )
-
-
 def build_send_jobs(targets, details_by_app, disbursed_user_ids=None):
     """Build at most one WA job per user_id.
 
-    Multi-lender users: LENDER_PRIORITY (P1→P6) first; others by lowest
-    lender_id. Same lender: latest application_id for amount + Trackier p1.
+    Multi-lender users: campaign_lender_priority chooses the lender from all
+    the lenders the user can be messaged about. Same lender: latest
+    application_id for amount + Trackier p1.
     """
     jobs = []
     skipped_no_mobile = 0
@@ -500,7 +444,7 @@ def build_send_jobs(targets, details_by_app, disbursed_user_ids=None):
     skipped_duplicate_user = 0
     disbursed_user_ids = disbursed_user_ids or set()
 
-    best_by_user = {}
+    candidates_by_user = {}
     for target in targets:
         application_id = target["application_id"]
         detail = details_by_app.get(application_id)
@@ -514,7 +458,6 @@ def build_send_jobs(targets, details_by_app, disbursed_user_ids=None):
             continue
         user_id = int(user_id)
         lender_id = int(target["lender_id"])
-        lender_name = target.get("lender_name")
 
         if (
             lender_id in DISBURSAL_EXCLUDE_LENDER_IDS
@@ -528,27 +471,29 @@ def build_send_jobs(targets, details_by_app, disbursed_user_ids=None):
             skipped_no_mobile += 1
             continue
 
-        new_key = lender_choice_sort_key(lender_id, lender_name, application_id)
-        existing = best_by_user.get(user_id)
-        if existing is not None:
-            skipped_duplicate_user += 1
-            existing_key = lender_choice_sort_key(
-                int(existing["target"]["lender_id"]),
-                existing["target"].get("lender_name"),
-                existing["application_id"],
-            )
-            if new_key >= existing_key:
-                continue
+        candidates_by_user.setdefault(user_id, []).append(
+            {
+                "target": target,
+                "detail": detail,
+                "application_id": application_id,
+                "user_id": user_id,
+                "phone": phone,
+            }
+        )
 
-        best_by_user[user_id] = {
-            "target": target,
-            "detail": detail,
-            "application_id": application_id,
-            "user_id": user_id,
-            "phone": phone,
-        }
-
-    for item in best_by_user.values():
+    for user_id, candidates in candidates_by_user.items():
+        skipped_duplicate_user += len(candidates) - 1
+        chosen_lender_id = choose_lender_id(
+            user_id, [candidate["target"] for candidate in candidates]
+        )
+        item = max(
+            (
+                candidate
+                for candidate in candidates
+                if int(candidate["target"]["lender_id"]) == chosen_lender_id
+            ),
+            key=lambda candidate: int(candidate["application_id"]),
+        )
         target = item["target"]
         detail = item["detail"]
         application_id = item["application_id"]

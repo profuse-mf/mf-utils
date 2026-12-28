@@ -13,6 +13,8 @@ from datetime import date, datetime
 
 from mf_lender_status_log import record_lender_status
 
+from loan_status_notifier import notify_status_change
+
 # Used by process_disbursals reporting / "actual disbursals" sections only.
 # mf_disbursals writes are NOT gated on this set.
 DISBURSED_STATUSES = frozenset(
@@ -61,17 +63,16 @@ def normalize_disbursal_date(value):
 def is_disbursed_status(status):
     return str(status or "").strip().lower() in DISBURSED_STATUSES
 
-
 def upsert_mf_disbursal(cursor, user_id, application_id, lender_id, d_status, d_amount, d_date):
     """Insert or update mf_disbursals keyed by (application_id, lender_id)."""
     cursor.execute(
         """
-        SELECT id
+        SELECT id, user_id, d_status
         FROM mf_disbursals
         WHERE application_id = %s
           AND lender_id = %s
         LIMIT 1
-        """,
+        """,  # NEW: also reads user_id and d_status
         (application_id, lender_id),
     )
     existing = cursor.fetchone()
@@ -87,6 +88,10 @@ def upsert_mf_disbursal(cursor, user_id, application_id, lender_id, d_status, d_
             """,
             (user_id, d_status, d_amount, d_date, existing["id"]),
         )
+        notify_status_change(  # NEW
+            cursor, existing["id"], user_id or existing["user_id"],
+            application_id, lender_id, existing["d_status"], d_status,
+        )
         return "updated"
     cursor.execute(
         """
@@ -95,6 +100,9 @@ def upsert_mf_disbursal(cursor, user_id, application_id, lender_id, d_status, d_
         VALUES (%s, %s, %s, %s, %s, %s)
         """,
         (user_id, application_id, lender_id, d_status, d_amount, d_date),
+    )
+    notify_status_change(  # NEW
+        cursor, cursor.lastrowid, user_id, application_id, lender_id, None, d_status,
     )
     return "inserted"
 

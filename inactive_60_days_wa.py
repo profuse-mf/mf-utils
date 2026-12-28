@@ -98,8 +98,7 @@ WA_TARGET_LENDER_NAME_KEYS = (
     "paytrust",
 )
 OFFER_URL = (
-    "https://profuse.gotrackier.com/click"
-    "?campaign_id=231&pub_id=304&source=WA_60_days&utm_channel=WA&p2=60_days"
+    "https://play.google.com/store/apps/details?id=com.moneyfatafat.app"
 )
 
 INACTIVE_USERS_QUERY = f"""

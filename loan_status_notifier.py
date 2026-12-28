@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 # A user id: only this user gets notifications.
 # None = live, every user gets notifications.
 # 0 = nobody gets notifications (the starting value).
-TEST_USER_ID = 0
+TEST_USER_ID = None
 
 TITLE = "Loan application update"
 MESSAGE = (

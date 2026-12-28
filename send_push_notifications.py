@@ -33,9 +33,9 @@ TOKEN_COLUMN = "fcmtoken"
 # A user id: only this user gets pushes.
 # None = live, every user gets pushes.
 # 0 = nobody gets pushes (the starting value).
-PUSH_TEST_USER_ID = 0
+PUSH_TEST_USER_ID = None
 
-MAX_AGE_MINUTES = 60
+MAX_AGE_MINUTES = 360
 MAX_TRIES = 5
 BATCH_SIZE = 200
 LOCK_NAME = "mf_push_notifications"

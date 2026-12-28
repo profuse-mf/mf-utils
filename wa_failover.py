@@ -9,6 +9,8 @@ import json
 
 import requests
 
+from wa_dlr import record_wa_sent
+
 WA_FAILOVER_STATE_TABLE = "mf_wa_failover_state"
 WA_FAILOVER_THRESHOLD = 50
 
@@ -162,4 +164,5 @@ def send_whatsapp_with_failover(
                 mysql_conn, campaign_key, threshold
             )
         raise
+    record_wa_sent(mysql_conn, result)
     return result, account

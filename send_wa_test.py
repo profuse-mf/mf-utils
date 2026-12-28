@@ -3,7 +3,11 @@
 import json
 import sys
 
+import pymysql
 import requests
+
+from config import db_config
+from wa_dlr import record_wa_sent
 
 API_URL = "https://utilsapi.smsmsg.in/waba/sendmessage"
 API_KEY = "e6eb44d10c5bea3233cf88e6dfa2b234"
@@ -50,6 +54,12 @@ def send_message():
 
     if response.status_code == 200 and body.get("status") in (True, "true", "success"):
         print("Message sent successfully")
+        conn = pymysql.connect(**db_config())
+        try:
+            if record_wa_sent(conn, body):
+                print("Recorded in mf_whatsapp_dlr with status SENT")
+        finally:
+            conn.close()
         return True
 
     print("Message send failed", file=sys.stderr)

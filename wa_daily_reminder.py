@@ -5,6 +5,7 @@ import time
 
 from config import WA_API_KEY, WA_API_URL, WA_TEMPLATE_ID, db_config
 from mf_user_crypto import sql_aes_decrypt
+from wa_dlr import record_wa_sent
 
 DB_CONFIG = db_config(autocommit=False)
 API_URL = WA_API_URL
@@ -47,14 +48,18 @@ def send_message(name, phone):
         response = requests.post(API_URL, json=payload, headers=headers, timeout=10)
 
         if response.status_code == 200:
-            return True
+            try:
+                body = response.json() if response.text else {}
+            except ValueError:
+                body = {}
+            return body or {"http_status": response.status_code}
         else:
             logging.error(f"Failed → {phone} | {response.status_code} | {response.text}")
-            return False
+            return None
 
     except Exception as e:
         logging.error(f"Exception → {phone} | {str(e)}")
-        return False
+        return None
 
 
 def main():
@@ -80,7 +85,9 @@ def main():
 
                 success = send_message(name, phone)
 
-                if success: 
+                if success:
+                    record_wa_sent(connection, success)
+
                     try:
                         # 1. Insert log
                         insert_log_query = """ INSERT INTO wa_logs (userid, mobile, templateid, created) VALUES (%s, %s, %s, NOW()) """

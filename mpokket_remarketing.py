@@ -11,6 +11,7 @@ from config import (
     require_wa_config,
 )
 from mf_user_crypto import sql_aes_decrypt
+from wa_dlr import record_wa_sent
 
 DB_CONFIG = db_config(autocommit=False)
 
@@ -67,7 +68,7 @@ def send_message(name, phone, url, api_url, api_key, platform):
         response = requests.post(api_url, json=payload, headers=headers, timeout=10)
         body = response.json() if response.text else {}
         if response.status_code == 200 and body.get("status") in (True, "true", "success"):
-            return True
+            return body
 
         logging.error(
             "Failed → %s | %s | %s | payload=%s",
@@ -84,10 +85,10 @@ def send_message(name, phone, url, api_url, api_key, platform):
                 "template was created there. Contact Whistle/Ananta support if unsure.",
                 TEMPLATE_ID,
             )
-        return False
+        return None
     except Exception as exc:
         logging.error(f"Exception → {phone} | {exc}")
-        return False
+        return None
 
 
 def main():
@@ -127,6 +128,7 @@ def main():
                 success = send_message(name, phone, TRACKIER_URL, api_url, api_key, platform)
 
                 if success:
+                    record_wa_sent(connection, success)
                     try:
                         cursor.execute(
                             """
